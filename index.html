@@ -349,7 +349,9 @@ const PLANS = {
   S2:{name:'Séance 2',items:[['hacksquat',3,8,12,150],['dbrdl',3,8,12,150],['inclinedb',3,8,12,150],['dbrow',3,8,12,120],['shoulderpress',3,8,12,120],['hammerrope',2,10,12,90],['abcrunch',2,12,15,60]]},
   S3:{name:'Séance 3',items:[['splitsquat',3,8,12,120],['legcurl',3,10,12,90],['dbbench',3,8,12,150],['seatedrow',3,8,12,120],['cablelat',3,12,15,90],['legext',2,12,15,90],['dbcurl',2,10,12,90],['tricepsrope',2,10,12,90],['kneeraise',2,12,15,60]]},
   /* Séance unique : une heure, accent sur le haut du corps, abdos à la fin. */
-  E:{name:'Séance unique',items:[['legpress',4,8,12,150],['chestpress',4,8,12,150],['legcurl',3,10,12,90],['latpull',4,8,12,120],['inclinedb',3,8,12,150],['seatedrow',3,8,12,120],['dbpress',3,8,12,120],['dbcurl',2,10,12,90],['overheadrope',2,10,12,90],['abcrunch',2,12,15,60]]}
+  E:{name:'Séance unique',items:[['legpress',4,8,12,150],['chestpress',4,8,12,150],['legcurl',3,10,12,90],['latpull',4,8,12,120],['inclinedb',3,8,12,150],['seatedrow',3,8,12,120],['dbpress',3,8,12,120],['dbcurl',2,10,12,90],['overheadrope',2,10,12,90],['abcrunch',2,12,15,60]]},
+  /* Séance bonus, toujours proposée : bras et dos, ~45 min. Duos de muscles opposés (Zhang 2025), triceps bras au-dessus de la tête (Maeo 2022). */
+  H:{name:'Haut du corps',items:[['latpull',3,8,12,120,1],['dipmachine',3,8,12,120,0],['seatedrow',3,8,12,120,1],['overheadrope',3,10,12,120,0],['inclinecurl',3,10,12,90,1],['tricepsrope',3,10,12,90,0],['hammerrope',2,10,12,90,1],['latraise',2,12,15,90,0],['abcrunch',2,12,15,60,0]]}
 };
 const RIR_BY_WEEK = ['3','2-3','2','1-2','1','3'];
 
@@ -381,7 +383,7 @@ const ICON = {
 const svg = (n,extra) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" '+(extra||'')+'>'+ICON[n]+'</svg>';
 
 /* ============ Stockage (db partagé de l'artifact, sinon navigateur) ============ */
-const APP_VERSION = '2026-11-13';   // à changer avec VERSION dans sw.js
+const APP_VERSION = '2026-11-30';   // à changer avec VERSION dans sw.js
 const LS_KEY = 'carnet-muscu-v1';
 let DB = null;
 const S = { sessions:[], shakers:{}, weights:{}, settings:null };
@@ -414,12 +416,12 @@ function cycleInfo(){
   return { num: Math.floor(weeks/6)+1, week: weeks%6+1 };
 }
 /* Séances : programme du coach (PLANS) ou séances personnalisées (settings.plan), qui servent toutes les semaines. */
-const PLAN_IDS = ['S1','S2','S3','E'];
+const PLAN_IDS = ['S1','S2','S3','E','H'];
 const planMode = () => (settings().plan && settings().plan.mode) || 'coach';
 const MODE_NAME = {coach:'Programme du coach', perso:'Mes séances', claude:'Programme de Claude'};
-function planItems(id){ const pl=settings().plan; return planMode()==='coach' ? PLANS[id].items : ((pl && pl[id]) || []); }
+function planItems(id){ const pl=settings().plan; return planMode()==='coach' || !pl || pl[id]===undefined ? PLANS[id].items : pl[id]; }   // séance absente d'un ancien réglage : celle du coach
 function ensurePerso(){ const st=settings(); if (planMode()!=='coach') return; const pl={mode:'perso'}; PLAN_IDS.forEach(id=>pl[id]=PLANS[id].items.map(x=>x.slice())); st.plan=pl; }
-function editPlan(id, fn){ ensurePerso(); const st=settings(); st.plan[id]=st.plan[id]||[]; fn(st.plan[id]); if (st.plan.mode==='claude') st.plan.mode='perso'; saveSettings(); }
+function editPlan(id, fn){ ensurePerso(); const st=settings(); if (st.plan[id]===undefined) st.plan[id]=PLANS[id].items.map(x=>x.slice()); fn(st.plan[id]); if (st.plan.mode==='claude') st.plan.mode='perso'; saveSettings(); }
 function buildPlan(id){
   const base = PLANS[id]; const deload = false;   // semaine allégée retirée (pratique non prouvée)
   let name = base.name;
@@ -477,10 +479,13 @@ function weekKey(){ return iso(monday(new Date())); }
 function weekChosen(){ return settings().daysWeek === weekKey(); }
 function weekPlan(){
   const ids = {3:['S1','S2','S3'], 2:['S1','S2'], 1:['E']}[settings().days];
-  return ids.map((id,i)=>{ const p=buildPlan(id); p.slot=i+1; p.name='Séance '+(i+1); return p; });
+  const wp = ids.map((id,i)=>{ const p=buildPlan(id); p.slot=i+1; p.name='Séance '+(i+1); return p; });
+  const h=buildPlan('H'); h.slot=wp.length+1; h.extra=true; wp.push(h);   // séance bonus, toujours proposée
+  return wp;
 }
 function doneCount(){ return weekSessions().length; }
-function nextSlot(){ return Math.min(doneCount()+1, settings().days); }
+const doneIds = () => weekSessions().map(x=>x.plan);
+function nextSlot(){ const d=doneIds(), wp=weekPlan().filter(p=>!p.extra), n=wp.find(p=>!d.includes(p.id)); return n ? n.slot : wp[wp.length-1].slot; }
 function estMinutes(plan){ let s=0; groupsOf(plan.items).forEach(g=>{ const its=g.map(i=>plan.items[i]); s += its.reduce((a,it)=>a+it.sets*45,0) + Math.max(...its.map(it=>it.sets))*its[its.length-1].rest; }); return Math.round(s/60)+6; }
 function historyOf(k){ return S.sessions.filter(s=>s.items.some(i=>i.k===k)).map(s=>({date:s.date,sets:s.items.find(i=>i.k===k).sets})); }
 function lastOf(k){ const h = historyOf(k); return h.length ? h[h.length-1] : null; }
@@ -562,12 +567,12 @@ function vToday(){
   const slot = Math.min(PICK||nextSlot(), wp.length); const plan=wp[slot-1];
   const zones=[...new Set(plan.items.map(i=>zone(i.k)))];
   return '<main class="wrap">'+
-  '<header class="between" style="align-items:center"><span class="muted" style="font-weight:500">'+cap(frDate(new Date()))+'</span><span class="small muted">'+Math.min(done,wp.length)+' / '+wp.length+' cette semaine</span></header>'+
+  '<header class="between" style="align-items:center"><span class="muted" style="font-weight:500">'+cap(frDate(new Date()))+'</span><span class="small muted">'+done+' séance'+(done>1?'s':'')+' cette semaine</span></header>'+
   (!st.plan && !S.sessions.length ? vChoice() : '')+
   '<section style="display:flex;flex-direction:column;gap:12px"><h1 class="display h1">'+esc(plan.name)+'</h1>'+
   (plan.items.length?'<div class="pills">'+zones.map(z=>'<span class="pill" style="height:28px">'+esc(z)+'</span>').join('')+'</div><span class="muted" style="font-size:14px">'+plan.items.length+' exercices · ~'+estMinutes(plan)+' min'+(plan.items.some(x=>x.link)?' · en duo':'')+'</span>':'')+
   (plan.items.length||LIVE ? '<button class="btn p" data-act="start">'+(LIVE?'Reprendre la séance':'Commencer')+'</button>' : '<button class="btn p" data-act="edit" data-id="'+plan.id+'">Composer la séance</button>')+
-  (wp.length>1?'<div class="seggroup" role="group" aria-label="Choisir la séance">'+wp.map(p=>'<button class="seg" data-act="pick" data-id="'+p.slot+'" aria-pressed="'+(p.slot===slot)+'">'+esc(p.name)+(p.slot<=done?' ✓':'')+'</button>').join('')+'</div>':'')+
+  (wp.length>1?'<div class="seggroup" style="flex-wrap:wrap" role="group" aria-label="Choisir la séance">'+wp.map(p=>'<button class="seg" style="min-width:40%;white-space:nowrap" data-act="pick" data-id="'+p.slot+'" aria-pressed="'+(p.slot===slot)+'">'+esc(p.name)+(doneIds().includes(p.id)?' ✓':'')+'</button>').join('')+'</div>':'')+
   '</section>'+
   todayCoach()+
   (plan.items.length?'<section><div class="between" style="padding-bottom:10px;align-items:center"><h2 class="sec-t">Exercices</h2><button class="pill p" data-act="edit" data-id="'+plan.id+'">Modifier</button></div><div class="list">'+plan.items.map((it,i,a)=>exRow(it.k, zone(it.k)+' · '+it.sets+' × '+repTxt(it.k,it.lo,it.hi), planLabels(a)[i])).join('')+'</div></section>':'')+
